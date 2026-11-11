@@ -30,8 +30,7 @@ steps:
 
 | Input | Description | Default |
 |-------|-------------|---------|
-| `skip-version` | Version of the Skip toolchain to install | `'latest'` |
-| `skip-source` | Homebrew source to install Skip from ([`formula`](https://formulae.brew.sh/formula/skip) or [`cask`](https://github.com/skiptools/homebrew-skip/blob/main/Casks/skip.rb)) or the branch name to build from source | `'formula'` |
+| `skip-source` | Homebrew source to install Skip from ([`formula`](https://formulae.brew.sh/formula/skip) or [`cask`](https://github.com/skiptools/homebrew-skip/blob/main/Casks/skip.rb)) or a branch or tag of [skiptools/skip](https://github.com/skiptools/skip) to build the `skip` tool from source (from its `skipstone/` folder; refs from before skipstone was merged into skip, such as `1.9.20`, are built from the archived [skiptools/skipstone](https://github.com/skiptools/skipstone) repository) | `'formula'` |
 | `run-doctor` | Run `skip doctor` after setup to verify the environment | `'true'` |
 | `verify-project` | Path to a project directory to verify with `skip verify` | `''` (disabled) |
 | `swift-version` | Swift toolchain version to install via `swiftly` | `''` (use pre-installed) |
@@ -168,7 +167,7 @@ jobs:
 | Input | Description | Type | Default |
 |-------|-------------|------|---------|
 | `brew-install` | Additional Homebrew packages to install before building | `string` | (none) |
-| `skip-source` | Homebrew source for installing the Skip CLI (`formula`, `cask`, or a branch name) | `string` | (none) |
+| `skip-source` | Homebrew source for installing the Skip CLI (`formula`, `cask`, or a branch or tag of `skiptools/skip` to build from source) | `string` | (none) |
 | `run-local-tests` | Run local tests with `skip test` (skipped on tag pushes) | `boolean` | `true` |
 | `env` | Newline-separated `KEY=VALUE` pairs to export for every step in the job | `string` | `''` |
 | `derived-source-branch` | Branch in the same repository to mirror `HEAD + Android/derived-src/` to after `skip export` | `string` | `''` |

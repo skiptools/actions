@@ -6,7 +6,7 @@ branding:
 
 inputs:
   skip-source:
-    description: 'The Homebrew source to install skip from (formula or cask or branch name); "formula" automatically installs the cask instead on Intel macOS runners'
+    description: 'The Homebrew source to install skip from (formula or cask), or a branch or tag of https://github.com/skiptools/skip to build the skip tool from source (its skipstone/ folder); "formula" automatically installs the cask instead on Intel macOS runners'
     required: false
     default: 'formula'
   run-doctor:
@@ -101,15 +101,26 @@ runs:
           brew tap skiptools/skip
           brew install skiptools/skip/skip
         else
-          # otherwise checkout and build the branch name in skip-source
-          cd ${TMPDIR}
-          git clone --recurse-submodules --branch "${skip_source}" https://github.com/skiptools/skipstone.git
-          swift build --package-path skipstone/
-          mv skipstone/.build/debug/SkipRunner skipstone/.build/debug/skip
-          SKIPPATH="${PWD}/skipstone/.build/debug"
+          # otherwise check out the branch or tag named in skip-source from the skip repository
+          # and build the skip tool from the skipstone/ package inside it
+          SKIPSRC="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/skip-source"
+          rm -rf "${SKIPSRC}"
+          git clone --depth 1 --branch "${skip_source}" https://github.com/skiptools/skip.git "${SKIPSRC}"
+          SKIPSTONE="${SKIPSRC}/skipstone"
+          if [[ ! -d "${SKIPSTONE}" ]]; then
+            # refs from before skipstone was merged into the skip repository (releases up to
+            # 1.9.20) only exist in the archived skipstone repository, which has skip as a submodule
+            echo "::notice::${skip_source} has no skipstone/ folder in skiptools/skip; building it from the archived skiptools/skipstone repository"
+            rm -rf "${SKIPSRC}"
+            git clone --recurse-submodules --branch "${skip_source}" https://github.com/skiptools/skipstone.git "${SKIPSRC}"
+            SKIPSTONE="${SKIPSRC}"
+          fi
+          swift build --package-path "${SKIPSTONE}" --product SkipRunner
+          SKIPPATH="${SKIPSTONE}/.build/debug"
+          mv "${SKIPPATH}/SkipRunner" "${SKIPPATH}/skip"
           echo "${SKIPPATH}" >> $GITHUB_PATH
+          # make the skip build plugin of the project use this tool rather than the released binary
           echo "SKIP_COMMAND_OVERRIDE=${SKIPPATH}/skip" >> $GITHUB_ENV
-          cd -
           ${SKIPPATH}/skip version
 
           # also need swiftly, which otherwise comes in from brew dependency

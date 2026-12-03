@@ -70,6 +70,9 @@ runs:
     - name: Install Gradle
       if: ${{ inputs.gradle-version != '' && inputs.gradle-version != 'none' }}
       uses: gradle/actions/setup-gradle@v5
+      # key the Gradle cache per run attempt, not per commit, so each run saves the dependencies it downloads
+      env:
+        GRADLE_BUILD_ACTION_CACHE_KEY_JOB_EXECUTION: ${{ env.GRADLE_BUILD_ACTION_CACHE_KEY_JOB_EXECUTION || format('{0}-{1}-{2}', github.sha, github.run_id, github.run_attempt) }}
       with:
         gradle-version: ${{ inputs.gradle-version }}
         add-job-summary: 'on-failure'

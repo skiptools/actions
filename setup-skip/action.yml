@@ -37,6 +37,10 @@ inputs:
     description: 'Version of the Android SDK to install with the Swift SDK for  Android'
     required: false
     default: ''
+  maven-central-mirror:
+    description: 'URL of a Maven Central mirror that Gradle tries before the settings repositories the build declares (which stay as fallbacks), or empty to use only the declared repositories'
+    required: false
+    default: 'https://maven-central.storage-download.googleapis.com/maven2/'
   verbose:
     description: 'Whether to be verbose when running setup commands'
     required: false
@@ -73,6 +77,46 @@ runs:
       with:
         gradle-version: ${{ inputs.gradle-version }}
         add-job-summary: 'on-failure'
+
+    # Maven Central rate limits GitHub-hosted runners with HTTP 429 errors. This init script makes
+    # Gradle look up Google's artifacts (androidx, etc.) on google() and everything else on the
+    # mirror before trying the settings repositories the build declares, which stay as fallbacks.
+    - name: Configure Maven Central mirror
+      shell: bash
+      env:
+        MAVEN_CENTRAL_MIRROR: ${{ inputs.maven-central-mirror }}
+      run: |
+        init_script="${GRADLE_USER_HOME:-${HOME}/.gradle}/init.d/skip-maven-central-mirror.init.gradle"
+        if [[ -z "${MAVEN_CENTRAL_MIRROR}" ]]; then
+          rm -f "${init_script}"
+          exit 0
+        fi
+        if [[ "${MAVEN_CENTRAL_MIRROR}" != http://* && "${MAVEN_CENTRAL_MIRROR}" != https://* ]] || [[ "${MAVEN_CENTRAL_MIRROR}" == *[\'\\[:space:]]* ]]; then
+          echo "::error::maven-central-mirror must be an http(s) URL without quotes, backslashes, or whitespace"
+          exit 1
+        fi
+        mkdir -p "$(dirname "${init_script}")"
+        printf "def mirrorUrl = '%s'\n" "${MAVEN_CENTRAL_MIRROR}" > "${init_script}"
+        cat >> "${init_script}" <<'EOF'
+        def addFirstRepositories = { repos ->
+            repos.google {
+                name = 'GoogleFirst'
+                content { includeGroupByRegex(/(androidx|com\.android|com\.google\.android|com\.google\.firebase|com\.google\.testing\.platform)(\..*)?/) }
+            }
+            repos.maven { name = 'MavenCentralMirror'; url = mirrorUrl }
+        }
+        beforeSettings { settings ->
+            addFirstRepositories(settings.pluginManagement.repositories)
+            addFirstRepositories(settings.dependencyResolutionManagement.repositories)
+        }
+        settingsEvaluated { settings ->
+            // Gradle only falls back to the Plugin Portal when a build declares no plugin repositories
+            def plugins = settings.pluginManagement.repositories
+            if (plugins.every { it.name in ['GoogleFirst', 'MavenCentralMirror'] }) {
+                plugins.gradlePluginPortal()
+            }
+        }
+        EOF
 
     - name: Install Skip
       shell: bash

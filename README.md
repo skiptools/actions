@@ -38,6 +38,7 @@ steps:
 | `install-swift-android-sdk` | Install the native Swift SDK for Android (required for Skip Fuse) | `'false'` |
 | `swift-android-sdk-version` | Specific version of the Swift Android SDK to install | `''` (latest) |
 | `swift-android-ndk-version` | Specific version of the Android NDK to install with the Swift SDK | `''` (default) |
+| `maven-central-mirror` | URL of a Maven Central mirror that Gradle tries before the settings repositories the build declares (which stay as fallbacks); Google's own artifacts are looked up on `google()` first. Set to `''` to use only the declared repositories | Google's [Maven Central mirror](https://maven-central.storage-download.googleapis.com/maven2/) |
 | `verbose` | Enable verbose output for setup commands | `''` (disabled) |
 
 ### What It Does

@@ -148,7 +148,8 @@ runs:
       run: |
         if [ ${RUNNER_OS} == 'Linux' ]; then
           # needed to be able to install swiftly toolchains
-          sudo apt-get -y install libcurl4-openssl-dev || (sudo apt-get update && sudo apt-get -y install libcurl4-openssl-dev)
+          deps="libcurl4-openssl-dev binutils-gold"
+          sudo apt-get -y install ${deps} || (sudo apt-get update && sudo apt-get -y install ${deps})
         fi
 
     - name: Initialize swiftly

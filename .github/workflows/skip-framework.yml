@@ -30,8 +30,12 @@ name: "Skip Framework CI"
 on:
   workflow_call:
     inputs:
-      # Need an Intel macOS runner to be able to run the Android emulator
-      # https://github.com/ReactiveCircus/android-emulator-runner/issues/350
+      # Runners for the Swift/iOS/export job. The default is an arm64 macOS runner,
+      # which cannot run the Android emulator (no nested virtualization,
+      # https://github.com/ReactiveCircus/android-emulator-runner/issues/350),
+      # so the emulator tests run in the separate `android-emulator` job below.
+      # Passing an Intel macOS or an ubuntu runner here keeps the emulator
+      # tests in this job, as before.
       runs-on:
         required: false
         type: string
@@ -96,6 +100,20 @@ on:
         required: false
         type: string
         default: 'full'
+      android-emulator-runs-on:
+        description: |
+          Runners for the separate Android emulator job, which only runs when
+          `runs-on` has no Intel macOS or ubuntu runner. Use '[]' to turn it off.
+        required: false
+        type: string
+        default: "['ubuntu-24.04']"
+      android-emulator-host-build:
+        description: |
+          The emulator-host-build mode for the separate Android emulator job.
+          Defaults to 'transpile' since the host swift test is often macOS-only.
+        required: false
+        type: string
+        default: 'transpile'
       emulator-launcher:
         required: false
         type: string
@@ -269,7 +287,7 @@ jobs:
 
       - name: Note skipped Android emulator tests
         if: ${{ inputs.emulator-launcher != 'skip' && inputs.run-android-tests == true && !startsWith(github.ref, 'refs/tags/') && runner.arch == 'ARM64' }}
-        run: echo "::warning::Android emulator tests are skipped on ${RUNNER_OS} ARM64 (no nested virtualization); add an ubuntu-24.04 runner to run them"
+        run: echo "::warning::Android emulator tests are skipped on ${RUNNER_OS} ARM64 (no nested virtualization); they run in the separate android-emulator job"
 
       - name: Prepare Android Emulator
         if: ${{ inputs.run-android-tests == true && runner.arch != 'ARM64' }}
@@ -378,3 +396,121 @@ jobs:
             gh release create "${RELTAG}" -t "Release ${RELTAG}" --generate-notes
           fi
 
+  # Android emulator tests on Linux, from the transpiled Gradle project.
+  # GitHub's arm64 macOS runners cannot run the emulator, and the Intel macOS
+  # runners can no longer install the toolchain, so this runs on ubuntu with KVM.
+  # It is skipped when `runs-on` already contains a runner that runs the emulator.
+  android-emulator:
+    if: ${{ inputs.run-android-tests == true && inputs.emulator-launcher != 'skip' && inputs.android-emulator-runs-on != '[]' && !startsWith(github.ref, 'refs/tags/') && !contains(inputs.runs-on, 'intel') && !contains(inputs.runs-on, 'macos-13') && !contains(inputs.runs-on, 'ubuntu') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJson(inputs.android-emulator-runs-on) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+ 
+      - name: "Configure workflow environment"
+        if: ${{ inputs.env != '' }}
+        env:
+          SKIP_WORKFLOW_ENV_INPUT: ${{ inputs.env }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r entry || [ -n "${entry}" ]; do
+            entry="${entry#"${entry%%[![:space:]]*}"}"
+            entry="${entry%"${entry##*[![:space:]]}"}"
+            [ -z "${entry}" ] && continue
+            [[ "${entry}" == \#* ]] && continue
+            if [[ "${entry}" != *=* ]]; then
+              echo "::warning::Skipping malformed env entry (expected KEY=VALUE): ${entry}"
+              continue
+            fi
+            key="${entry%%=*}"
+            value="${entry#*=}"
+            if [[ ! "${key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+              echo "::warning::Skipping env entry with invalid key '${key}'"
+              continue
+            fi
+            echo "Setting workflow env: ${key}"
+            echo "${key}=${value}" >> "${GITHUB_ENV}"
+          done <<< "${SKIP_WORKFLOW_ENV_INPUT}"
+ 
+      - name: Setup Environment
+        id: setup
+        run: |
+          echo "android-arch=$(uname -m | sed 's/arm64/arm64-v8a/')" >> $GITHUB_OUTPUT
+          # Robolectric needs Java 21
+          echo "JAVA_HOME=${JAVA_HOME_21_X64}" >> $GITHUB_ENV
+ 
+      - uses: skiptools/actions/setup-skip@v1
+        with:
+          verify-project: '.'
+          skip-source: '${{ inputs.skip-source }}'
+ 
+      - name: Install Prerequisities
+        if: ${{ inputs.brew-install != '' }}
+        run: brew install ${{ inputs.brew-install }}
+ 
+      - name: Get swift version
+        run: swift --version
+ 
+      - name: Prepare Android Emulator
+        run: |
+          # set up hardware acceleration for emulator
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+ 
+          # need to free disk space or the emulator fails to launch sometimes
+          sudo rm -rf /opt/microsoft /opt/google /opt/az /usr/share/miniconda /usr/share/az* /usr/share/glade* /usr/local/share/chromium /usr/local/share/powershell /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/julia* /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+ 
+      - name: Transpile for Android emulator tests
+        if: ${{ inputs.android-emulator-host-build == 'transpile' }}
+        run: |
+          # every test target with a Skip/skip.yml, as the skipstone plugin would transpile in `swift test`
+          TARGETS=$(swift package dump-package | jq -r '.targets[] | select(.type == "test") | .name' | while read -r t; do if [ -f "Tests/${t}/Skip/skip.yml" ]; then echo "--target ${t}"; fi; done)
+          swift package --disable-sandbox --allow-writing-to-package-directory skip-transpile ${TARGETS}
+ 
+      - name: Cache ReactiveCircus Android emulator snapshot
+        uses: actions/cache@v6
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: 'avd-${{ inputs.emulator-profile }}_${{ inputs.emulator-channel }}_${{ inputs.emulator-target }}_${{ inputs.emulator-api-level }}_${{ matrix.os }}_${{ steps.setup.outputs.android-arch }}'
+ 
+      - name: Generate ReactiveCircus Android emulator snapshot
+        if: ${{ steps.avd-cache.outputs.cache-hit != 'true' }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          target: ${{ inputs.emulator-target }}
+          api-level: ${{ inputs.emulator-api-level }}
+          arch: ${{ steps.setup.outputs.android-arch }}
+          channel: ${{ inputs.emulator-channel }}
+          profile: ${{ inputs.emulator-profile }}
+          avd-name: '${{ inputs.emulator-channel }}_${{ inputs.emulator-target }}_${{ inputs.emulator-api-level }}'
+          disk-size: 4096M
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "Generated AVD snapshot for caching"
+ 
+      - name: Test ReactiveCircus Android emulator (connected)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          target: ${{ inputs.emulator-target }}
+          api-level: ${{ inputs.emulator-api-level }}
+          arch: ${{ steps.setup.outputs.android-arch }}
+          channel: ${{ inputs.emulator-channel }}
+          profile: ${{ inputs.emulator-profile }}
+          avd-name: '${{ inputs.emulator-channel }}_${{ inputs.emulator-target }}_${{ inputs.emulator-api-level }}'
+          disk-size: 4096M
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: ${{ inputs.android-emulator-host-build == 'transpile' && 'adb logcat *:E TestRunner:V & for dir in .build/plugins/outputs/*/*Tests/destination/skipstone; do gradle connectedDebugAndroidTest --console=plain --project-dir "$dir" || exit 1; done' || 'adb logcat *:E TestRunner:V & swift test --filter XCSkipTests' }}
+ 

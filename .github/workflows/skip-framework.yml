@@ -39,7 +39,7 @@ on:
       runs-on:
         required: false
         type: string
-        default: "['macos-26-latest']"
+        default: "['macos-latest']"
       brew-install:
         required: false
         type: string
